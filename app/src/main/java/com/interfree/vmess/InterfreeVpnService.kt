@@ -128,10 +128,13 @@ class InterfreeVpnService : VpnService() {
                 )
 
             vpnInterface = tun
+            Log.i(TAG, "Android TUN establecido: fd=${tun.fd}, mtu=1500, IPv4=172.19.0.2/24")
 
             activeDialerController = object : DialerController {
                 override fun protectFd(fd: Long): Boolean {
-                    return this@InterfreeVpnService.protect(fd.toInt())
+                    val protected = this@InterfreeVpnService.protect(fd.toInt())
+                    Log.i(TAG, "ProtectFd: fd=$fd resultado=$protected")
+                    return protected
                 }
             }
 
@@ -140,8 +143,10 @@ class InterfreeVpnService : VpnService() {
             LibXray.registerListenerController(activeDialerController)
             LibXray.setDNS(activeDialerController, "1.1.1.1:53")
             dnsConfigured = true
+            Log.i(TAG, "Controladores libXray registrados; DNS del proceso configurado.")
 
             val xrayConfig = buildXrayConfig(profile, tun.fd)
+            Log.i(TAG, "Configuración Xray preparada: tunFd=${tun.fd}, network=${profile.network}, tls=${profile.tls}, destino=${profile.address}:${profile.port}")
 
             val request = JSONObject()
                 .put("apiVersion", 3)
@@ -263,7 +268,7 @@ class InterfreeVpnService : VpnService() {
             .put(JSONObject().put("type", "field").put("outboundTag", "proxy").put("network", "tcp,udp")))
         val dns = JSONObject().put("servers", JSONArray().put("1.1.1.1").put("8.8.8.8")).put("queryStrategy", "UseIP")
         val env = JSONObject().put("xray.tun.fd", tunFd.toString())
-        return JSONObject().put("env", env).put("log", JSONObject().put("loglevel", "warning"))
+        return JSONObject().put("env", env).put("log", JSONObject().put("loglevel", "info"))
             .put("dns", dns).put("inbounds", JSONArray().put(inbound))
             .put("outbounds", JSONArray().put(outboundProxy).put(outboundDirect)).put("routing", routing)
     }
