@@ -287,7 +287,7 @@ class MainActivity : ComponentActivity() {
                                     Text("VMess", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                                 HorizontalDivider(color = Color.White.copy(alpha = .08f))
-                                InfoLine("Protocolo", "VMess · WebSocket · TLS")
+                                InfoLine("Protocolo", "VMess · según perfil importado")
                                 InfoLine("Ubicación", "Servidor configurado")
                                 InfoLine("Tráfico", if (vpnState == "CONECTADO") "Túnel Activo" else "Aún no disponible")
                             }
