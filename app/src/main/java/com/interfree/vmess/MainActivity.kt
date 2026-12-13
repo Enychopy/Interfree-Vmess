@@ -32,7 +32,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.UUID
 
 private val Navy = Color(0xFF080D1B)
 private val Panel = Color(0xFF121B31)
@@ -45,13 +44,13 @@ class MainActivity : ComponentActivity() {
 
     private var vpnState by mutableStateOf("DESCONECTADO")
     private var vpnMessage by mutableStateOf("")
-    private var pendingUuid = ""
+    private var pendingProfileJson = ""
 
     private val vpnPermission = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            startVpnService(pendingUuid)
+            startVpnService(pendingProfileJson)
         } else {
             vpnState = "DESCONECTADO"
             vpnMessage = "Permiso VPN denegado por el usuario"
@@ -72,13 +71,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startVpnService(uuid: String) {
+    private fun startVpnService(profileJson: String) {
         vpnState = "CONECTANDO"
-        vpnMessage = "Iniciando servicio de túnel..."
+        vpnMessage = "Iniciando perfil VMess..."
 
         val serviceIntent = Intent(this, InterfreeVpnService::class.java).apply {
             action = InterfreeVpnService.ACTION_START
-            putExtra(InterfreeVpnService.EXTRA_UUID, uuid)
+            putExtra(InterfreeVpnService.EXTRA_PROFILE_JSON, profileJson)
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -128,6 +127,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             var username by remember { mutableStateOf(prefs.getString("username", "") ?: "") }
             var uuid by remember { mutableStateOf(prefs.getString("uuid", "") ?: "") }
+            var vmessLink by remember { mutableStateOf(prefs.getString("vmess_link", "") ?: "") }
+            var profileStatus by remember { mutableStateOf("") }
             var showAccount by remember { mutableStateOf(false) }
             var showUuid by remember { mutableStateOf(false) }
 
@@ -229,20 +230,26 @@ class MainActivity : ComponentActivity() {
                                         if (vpnState == "CONECTADO" || vpnState == "CONECTANDO") {
                                             stopVpnService()
                                         } else {
-                                            val savedUuid = prefs.getString("uuid", "")?.trim().orEmpty()
-                                            try {
-                                                UUID.fromString(savedUuid)
-                                                pendingUuid = savedUuid
-                                                val prepare = VpnService.prepare(this@MainActivity)
-                                                if (prepare != null) {
-                                                    vpnPermission.launch(prepare)
-                                                } else {
-                                                    startVpnService(savedUuid)
-                                                }
-                                            } catch (_: Exception) {
-                                                vpnMessage = "Ingresa un UUID válido en MI CUENTA."
+                                            val savedProfile = prefs.getString("profile_json", "").orEmpty()
+                                            if (savedProfile.isBlank()) {
+                                                vpnMessage = "Importa primero tu enlace VMess en MI CUENTA."
                                                 vpnState = "DESCONECTADO"
                                                 showAccount = true
+                                            } else {
+                                                try {
+                                                    VmessProfile.fromJson(savedProfile)
+                                                    pendingProfileJson = savedProfile
+                                                    val prepare = VpnService.prepare(this@MainActivity)
+                                                    if (prepare != null) {
+                                                        vpnPermission.launch(prepare)
+                                                    } else {
+                                                        startVpnService(savedProfile)
+                                                    }
+                                                } catch (e: Exception) {
+                                                    vpnMessage = "Perfil guardado inválido: ${e.message}"
+                                                    vpnState = "DESCONECTADO"
+                                                    showAccount = true
+                                                }
                                             }
                                         }
                                     },
@@ -301,6 +308,43 @@ class MainActivity : ComponentActivity() {
                                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text("CONFIGURACIÓN DE CUENTA", color = Cyan, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                                     OutlinedTextField(
+                                        value = vmessLink,
+                                        onValueChange = { vmessLink = it },
+                                        label = { Text("Enlace VMess (vmess://)") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        minLines = 3,
+                                        maxLines = 5,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                                        colors = fieldColors()
+                                    )
+                                    Button(
+                                        onClick = {
+                                            try {
+                                                val profile = VmessProfile.parseShareLink(vmessLink)
+                                                val profileJson = profile.toJson()
+                                                prefs.edit()
+                                                    .putString("vmess_link", vmessLink.trim())
+                                                    .putString("profile_json", profileJson)
+                                                    .putString("uuid", profile.uuid)
+                                                    .putString("username", profile.name)
+                                                    .apply()
+                                                username = profile.name
+                                                uuid = profile.uuid
+                                                profileStatus = "Perfil importado: ${profile.name} · ${profile.address}:${profile.port} · ${profile.network.uppercase()}"
+                                                vpnMessage = "Perfil VMess importado correctamente."
+                                            } catch (e: Exception) {
+                                                profileStatus = "No se pudo importar: ${e.message}"
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                                        shape = RoundedCornerShape(15.dp)
+                                    ) {
+                                        Text("IMPORTAR PERFIL VMESS", fontWeight = FontWeight.Bold)
+                                    }
+                                    if (profileStatus.isNotBlank()) {
+                                        Text(profileStatus, color = if (profileStatus.startsWith("No se pudo")) Color(0xFFE05C69) else Cyan, fontSize = 11.sp)
+                                    }
+                                    OutlinedTextField(
                                         value = username, onValueChange = { username = it }, label = { Text("Nombre de usuario") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text), colors = fieldColors()
                                     )
@@ -315,7 +359,7 @@ class MainActivity : ComponentActivity() {
                                         onClick = {
                                             prefs.edit().putString("username", username.trim()).putString("uuid", uuid.trim()).apply()
                                             showAccount = false
-                                            vpnMessage = "Datos de cuenta guardados."
+                                            vpnMessage = "Datos de cuenta guardados. Importa un enlace VMess para conectar."
                                         },
                                         modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(15.dp)
                                     ) {
