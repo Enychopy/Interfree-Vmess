@@ -9,6 +9,7 @@ import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import libXray.DialerController
 import libXray.LibXray
 import org.json.JSONArray
@@ -150,63 +151,68 @@ class InterfreeVpnService : VpnService() {
                     JSONObject().put("xrayJson", xrayConfig.toString())
                 )
 
-            val response = JSONObject(
-                LibXray.invoke(request.toString())
-            )
+            val responseText = LibXray.invoke(request.toString())
+            val response = JSONObject(responseText)
 
             if (!response.optBoolean("success", false)) {
-                throw IllegalStateException(
-                    response.optString(
-                        "error",
-                        "Xray falló al arrancar"
-                    )
-                )
+                val error = response.optString("error", "Xray falló al arrancar")
+                Log.e(TAG, "runXray rechazado: $error")
+                throw IllegalStateException("Xray no pudo iniciar: $error")
             }
 
             xrayStarted = true
+            Log.i(TAG, "Xray inició correctamente; comienza prueba de salida.")
 
             broadcastState(
                 "CONECTANDO",
-                "Motor Xray iniciado. Verificando tráfico real..."
+                "Motor Xray iniciado. Comprobando salida a Internet..."
             )
 
             var isConnected = false
-            var lastError = "El servidor no respondió a tiempo."
+            var lastError = "Xray inició, pero la prueba de Internet no obtuvo respuesta."
 
-            for (i in 1..6) {
+            for (i in 1..4) {
+                var connection: HttpURLConnection? = null
                 try {
-                    val url = URL("http://1.1.1.1/cdn-cgi/trace")
-                    val connection =
-                        url.openConnection() as HttpURLConnection
+                    connection = URL("https://cp.cloudflare.com/generate_204")
+                        .openConnection() as HttpURLConnection
+                    connection.requestMethod = "GET"
+                    connection.connectTimeout = 7000
+                    connection.readTimeout = 7000
+                    connection.instanceFollowRedirects = false
+                    connection.useCaches = false
 
-                    connection.connectTimeout = 3500
-                    connection.readTimeout = 3500
+                    val statusCode = connection.responseCode
+                    Log.i(TAG, "Prueba de salida intento $i: HTTP $statusCode")
 
-                    if (connection.responseCode == 200) {
+                    if (statusCode == 204 || statusCode == 200) {
                         isConnected = true
-                        connection.disconnect()
                         break
                     }
-
-                    connection.disconnect()
-
-                } catch (e: java.net.SocketTimeoutException) {
-                    lastError =
-                        "Timeout: No se recibió respuesta del servidor."
-                    Thread.sleep(2000)
-
+                    lastError = "Xray inició, pero la prueba de Internet respondió HTTP $statusCode."
                 } catch (e: Exception) {
-                    lastError = "Error de red: ${e.message}"
-                    Thread.sleep(2000)
+                    Log.w(TAG, "Prueba de salida intento $i falló: ${e.javaClass.simpleName}")
+                    lastError = when (e) {
+                        is java.net.SocketTimeoutException ->
+                            "Xray inició, pero agotó el tiempo la prueba de Internet."
+                        else ->
+                            "Xray inició, pero falló la prueba de Internet: ${e.javaClass.simpleName}."
+                    }
+                } finally {
+                    connection?.disconnect()
                 }
+
+                if (!isConnected && i < 4) Thread.sleep(1500)
             }
 
             if (isConnected) {
+                Log.i(TAG, "Salida a Internet verificada.")
                 broadcastState(
                     "CONECTADO",
-                    "Conexión VMess establecida. Tráfico fluyendo."
+                    "Conexión VMess activa. Salida a Internet verificada."
                 )
             } else {
+                Log.e(TAG, lastError)
                 throw IllegalStateException(lastError)
             }
 
@@ -340,6 +346,7 @@ class InterfreeVpnService : VpnService() {
         const val EXTRA_STATE = "state"
         const val EXTRA_MESSAGE = "message"
 
+        private const val TAG = "INTERFREE_VPN"
         private const val NOTIFICATION_ID = 4107
 
         private const val SERVER_ADDRESS =
