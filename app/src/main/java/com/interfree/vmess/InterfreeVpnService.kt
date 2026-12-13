@@ -212,8 +212,13 @@ class InterfreeVpnService : VpnService() {
                     "Conexión VMess activa. Salida a Internet verificada."
                 )
             } else {
-                Log.e(TAG, lastError)
-                throw IllegalStateException(lastError)
+                // No detener el túnel solo porque falle la comprobación DNS/HTTPS.
+                // El fallo puede pertenecer a la prueba y no demuestra que Xray se haya detenido.
+                Log.e(TAG, "Xray sigue iniciado; salida a Internet aún no verificada. $lastError")
+                broadcastState(
+                    "CONECTANDO",
+                    "Xray sigue iniciado, pero no se pudo verificar Internet: $lastError. Prueba abrir una página; la conexión aún no está confirmada."
+                )
             }
 
         } catch (e: Exception) {
