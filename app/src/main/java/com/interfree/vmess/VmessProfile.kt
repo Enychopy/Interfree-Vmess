@@ -24,7 +24,44 @@ data class VmessProfile(
     val fingerprint: String,
     val alpn: String
 ) {
+    fun toJson(): String = JSONObject()
+        .put("name", name)
+        .put("address", address)
+        .put("port", port)
+        .put("uuid", uuid)
+        .put("alterId", alterId)
+        .put("security", security)
+        .put("network", network)
+        .put("headerType", headerType)
+        .put("host", host)
+        .put("path", path)
+        .put("tls", tls)
+        .put("serverName", serverName)
+        .put("fingerprint", fingerprint)
+        .put("alpn", alpn)
+        .toString()
+
     companion object {
+        fun fromJson(value: String): VmessProfile {
+            val json = JSONObject(value)
+            return VmessProfile(
+                name = json.optString("name", "Servidor VMess"),
+                address = json.getString("address"),
+                port = json.getInt("port"),
+                uuid = json.getString("uuid"),
+                alterId = json.optInt("alterId", 0),
+                security = json.optString("security", "auto"),
+                network = json.optString("network", "tcp"),
+                headerType = json.optString("headerType", "none"),
+                host = json.optString("host", ""),
+                path = json.optString("path", "/"),
+                tls = json.optBoolean("tls", false),
+                serverName = json.optString("serverName", ""),
+                fingerprint = json.optString("fingerprint", "chrome"),
+                alpn = json.optString("alpn", "")
+            )
+        }
+
         fun parseShareLink(link: String): VmessProfile {
             val normalized = link.trim()
             require(normalized.startsWith("vmess://", ignoreCase = true)) {
@@ -53,7 +90,7 @@ data class VmessProfile(
                 throw IllegalArgumentException("El UUID del perfil VMess no es válido.")
             }
             require(alterId >= 0) { "El alterId no puede ser negativo." }
-            require(network in setOf("tcp", "ws", "grpc", "httpupgrade", "xhttp")) {
+            require(network in setOf("tcp", "ws")) {
                 "Transporte VMess no compatible todavía: $network"
             }
 
