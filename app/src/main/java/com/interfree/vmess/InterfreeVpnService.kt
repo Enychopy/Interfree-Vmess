@@ -37,10 +37,10 @@ class InterfreeVpnService : VpnService() {
     ): Int {
         when (intent?.action) {
             ACTION_START -> {
-                val uuid = intent.getStringExtra(EXTRA_UUID).orEmpty()
+                val profileJson = intent.getStringExtra(EXTRA_PROFILE_JSON).orEmpty()
                 startInForeground()
                 worker.execute {
-                    startTunnel(uuid)
+                    startTunnel(profileJson)
                 }
             }
 
@@ -95,14 +95,16 @@ class InterfreeVpnService : VpnService() {
         }
     }
 
-    private fun startTunnel(uuid: String) {
+    private fun startTunnel(profileJson: String) {
         try {
+            if (profileJson.isBlank()) {
+                throw IllegalArgumentException("No se recibió un perfil VMess.")
+            }
+            val profile = VmessProfile.fromJson(profileJson)
             try {
-                UUID.fromString(uuid)
+                UUID.fromString(profile.uuid)
             } catch (_: Exception) {
-                throw IllegalArgumentException(
-                    "El UUID guardado no es válido. Revísalo en MI CUENTA."
-                )
+                throw IllegalArgumentException("El UUID del perfil VMess no es válido.")
             }
 
             stopXrayIfNeeded()
@@ -138,7 +140,7 @@ class InterfreeVpnService : VpnService() {
             LibXray.setDNS(activeDialerController, "1.1.1.1:53")
             dnsConfigured = true
 
-            val xrayConfig = buildXrayConfig(uuid, tun.fd)
+            val xrayConfig = buildXrayConfig(profile, tun.fd)
 
             val request = JSONObject()
                 .put("apiVersion", 3)
@@ -217,136 +219,42 @@ class InterfreeVpnService : VpnService() {
         }
     }
 
-    private fun buildXrayConfig(
-        uuid: String,
-        tunFd: Int
-    ): JSONObject {
-
-        val vmessUser = JSONObject()
-            .put("id", uuid)
-            .put("alterId", 0)
-            .put("security", "auto")
-
-        val vmessSettings = JSONObject()
-            .put(
-                "vnext",
-                JSONArray().put(
-                    JSONObject()
-                        .put("address", SERVER_ADDRESS)
-                        .put("port", 443)
-                        .put(
-                            "users",
-                            JSONArray().put(vmessUser)
-                        )
-                )
-            )
-
-        // TLS: SNI Y FINGERPRINT
-        val tlsSettings = JSONObject()
-            .put("serverName", TLS_SNI)
-            .put("fingerprint", "chrome")
-            .put(
-                "alpn",
-                JSONArray().put("h2").put("http/1.1")
-            )
-
-        // WEBSOCKET
-        val wsSettings = JSONObject()
-            .put("path", "/")
-            .put(
-                "headers",
-                JSONObject().put("Host", WS_HOST)
-            )
-
-        val streamSettings = JSONObject()
-            .put("network", "ws")
-            .put("security", "tls")
-            .put("tlsSettings", tlsSettings)
-            .put("wsSettings", wsSettings)
-
-        // TUN: EL FD SE ENTREGA MEDIANTE ENV
-        val inbound = JSONObject()
-            .put("tag", "tun-in")
-            .put("port", 0)
-            .put("protocol", "tun")
-            .put(
-                "settings",
-                JSONObject()
-                    .put("name", "tun0")
-                    .put("mtu", 1500)
-            )
-
-        // SALIDA VMESS
-        val outboundProxy = JSONObject()
-            .put("tag", "proxy")
-            .put("protocol", "vmess")
-            .put("settings", vmessSettings)
-            .put("streamSettings", streamSettings)
-
-        // SALIDA DIRECTA
-        val outboundDirect = JSONObject()
-            .put("tag", "direct")
-            .put("protocol", "freedom")
-
-        // ENRUTAMIENTO
-        val routing = JSONObject()
-            .put("domainStrategy", "AsIs")
-            .put(
-                "rules",
-                JSONArray()
-                    .put(
-                        JSONObject()
-                            .put("type", "field")
-                            .put("port", "53")
-                            .put("network", "udp,tcp")
-                            .put("outboundTag", "proxy")
-                    )
-                    .put(
-                        JSONObject()
-                            .put("type", "field")
-                            .put("outboundTag", "proxy")
-                            .put("network", "tcp,udp")
-                    )
-            )
-
-        // DNS
-        val dns = JSONObject()
-            .put(
-                "servers",
-                JSONArray()
-                    .put("fakedns")
-                    .put("1.1.1.1")
-                    .put("8.8.8.8")
-            )
-            .put("queryStrategy", "UseIP")
-
-        // DESCRIPTOR TUN PARA LIBXRAY ACTUAL
-        val env = JSONObject()
-            .put("xray.tun.fd", tunFd.toString())
-
-        return JSONObject()
-            .put("env", env)
-            .put(
-                "log",
-                JSONObject().put("loglevel", "warning")
-            )
-            .put("dns", dns)
-            .put(
-                "fakedns",
-                JSONArray().put(
-                    JSONObject()
-                        .put("ipPool", "198.18.0.0/15")
-                        .put("poolSize", 65535)
-                )
-            )
-            .put("inbounds", JSONArray().put(inbound))
-            .put(
-                "outbounds",
-                JSONArray()
-                    .put(outboundProxy)
-                    .put(outboundDirect)
-            )
-            .put("routing", routing)
+    private fun buildXrayConfig(profile: VmessProfile, tunFd: Int): JSONObject {
+        val vmessUser = JSONObject().put("id", profile.uuid).put("alterId", profile.alterId).put("security", profile.security)
+        val vmessSettings = JSONObject().put("vnext", JSONArray().put(JSONObject()
+            .put("address", profile.address).put("port", profile.port).put("users", JSONArray().put(vmessUser))))
+        val streamSettings = JSONObject().put("network", profile.network).put("security", if (profile.tls) "tls" else "none")
+        if (profile.tls) {
+            val tlsSettings = JSONObject()
+                .put("serverName", profile.serverName.ifBlank { profile.host.ifBlank { profile.address } })
+                .put("fingerprint", profile.fingerprint).put("allowInsecure", false)
+            if (profile.alpn.isNotBlank()) {
+                val alpnValues = JSONArray()
+                profile.alpn.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { alpnValues.put(it) }
+                if (alpnValues.length() > 0) tlsSettings.put("alpn", alpnValues)
+            }
+            streamSettings.put("tlsSettings", tlsSettings)
+        }
+        if (profile.network == "ws") {
+            val headers = JSONObject()
+            if (profile.host.isNotBlank()) headers.put("Host", profile.host)
+            val wsSettings = JSONObject().put("path", profile.path)
+            if (headers.length() > 0) wsSettings.put("headers", headers)
+            streamSettings.put("wsSettings", wsSettings)
+        }
+        val inbound = JSONObject().put("tag", "tun-in").put("port", 0).put("protocol", "tun")
+            .put("settings", JSONObject().put("name", "tun0").put("mtu", 1500))
+        val outboundProxy = JSONObject().put("tag", "proxy").put("protocol", "vmess")
+            .put("settings", vmessSettings).put("streamSettings", streamSettings)
+        val outboundDirect = JSONObject().put("tag", "direct").put("protocol", "freedom")
+        val routing = JSONObject().put("domainStrategy", "AsIs").put("rules", JSONArray()
+            .put(JSONObject().put("type", "field").put("port", "53").put("network", "udp,tcp").put("outboundTag", "proxy"))
+            .put(JSONObject().put("type", "field").put("outboundTag", "proxy").put("network", "tcp,udp")))
+        val dns = JSONObject().put("servers", JSONArray().put("1.1.1.1").put("8.8.8.8")).put("queryStrategy", "UseIP")
+        val env = JSONObject().put("xray.tun.fd", tunFd.toString())
+        return JSONObject().put("env", env).put("log", JSONObject().put("loglevel", "warning"))
+            .put("dns", dns).put("inbounds", JSONArray().put(inbound))
+            .put("outbounds", JSONArray().put(outboundProxy).put(outboundDirect)).put("routing", routing)
     }
 
     private fun stopXrayIfNeeded() {
@@ -428,6 +336,7 @@ class InterfreeVpnService : VpnService() {
             "com.interfree.vmess.STATUS"
 
         const val EXTRA_UUID = "uuid"
+        const val EXTRA_PROFILE_JSON = "profile_json"
         const val EXTRA_STATE = "state"
         const val EXTRA_MESSAGE = "message"
 
