@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.VpnService
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -145,8 +146,18 @@ class InterfreeVpnService : VpnService() {
             dnsConfigured = true
             Log.i(TAG, "Controladores libXray registrados; DNS del proceso configurado.")
 
-            val xrayConfig = buildXrayConfig(profile, tun.fd)
-            Log.i(TAG, "Configuración Xray preparada: tunFd=${tun.fd}, network=${profile.network}, tls=${profile.tls}, destino=${profile.address}:${profile.port}")
+            val connectivityManager = getSystemService(ConnectivityManager::class.java)
+            val activeNetwork = connectivityManager.activeNetwork
+                ?: throw IllegalStateException("Android no detectó una red física activa.")
+            val linkProperties = connectivityManager.getLinkProperties(activeNetwork)
+                ?: throw IllegalStateException("No se pudieron leer las propiedades de la red física.")
+            val outboundInterface = linkProperties.interfaceName
+                ?.takeIf { it.isNotBlank() && it != "tun0" }
+                ?: throw IllegalStateException("No se pudo identificar la interfaz física de salida.")
+
+            Log.i(TAG, "Interfaz física de salida detectada: $outboundInterface")
+            val xrayConfig = buildXrayConfig(profile, tun.fd, outboundInterface)
+            Log.i(TAG, "Configuración Xray preparada: tunFd=${tun.fd}, outboundInterface=$outboundInterface, network=${profile.network}, tls=${profile.tls}, destino=${profile.address}:${profile.port}")
 
             val request = JSONObject()
                 .put("apiVersion", 3)
@@ -235,7 +246,7 @@ class InterfreeVpnService : VpnService() {
         }
     }
 
-    private fun buildXrayConfig(profile: VmessProfile, tunFd: Int): JSONObject {
+    private fun buildXrayConfig(profile: VmessProfile, tunFd: Int, outboundInterface: String): JSONObject {
         val vmessUser = JSONObject().put("id", profile.uuid).put("alterId", profile.alterId).put("security", profile.security)
         val vmessSettings = JSONObject().put("vnext", JSONArray().put(JSONObject()
             .put("address", profile.address).put("port", profile.port).put("users", JSONArray().put(vmessUser))))
@@ -269,6 +280,7 @@ class InterfreeVpnService : VpnService() {
         val dns = JSONObject().put("servers", JSONArray().put("1.1.1.1").put("8.8.8.8")).put("queryStrategy", "UseIP")
         val env = JSONObject().put("xray.tun.fd", tunFd.toString())
         return JSONObject().put("env", env).put("log", JSONObject().put("loglevel", "info"))
+            .put("autoOutboundsInterface", outboundInterface)
             .put("dns", dns).put("inbounds", JSONArray().put(inbound))
             .put("outbounds", JSONArray().put(outboundProxy).put(outboundDirect)).put("routing", routing)
     }
