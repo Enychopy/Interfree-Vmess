@@ -116,6 +116,17 @@ class InterfreeVpnService : VpnService() {
             } catch (_: Exception) {
             }
 
+            val connectivityManager = getSystemService(ConnectivityManager::class.java)
+            val activeNetwork = connectivityManager.activeNetwork
+                ?: throw IllegalStateException("Android no detectó una red física activa.")
+            val linkProperties = connectivityManager.getLinkProperties(activeNetwork)
+                ?: throw IllegalStateException("No se pudieron leer las propiedades de la red física.")
+            val outboundInterface = linkProperties.interfaceName
+                ?.takeIf { it.isNotBlank() && it != "tun0" }
+                ?: throw IllegalStateException("No se pudo identificar la interfaz física de salida.")
+
+            Log.i(TAG, "Interfaz física de salida detectada: $outboundInterface")
+
             val tun = Builder()
                 .setSession("INTERFREE VPN")
                 .setMtu(1500)
@@ -146,16 +157,6 @@ class InterfreeVpnService : VpnService() {
             dnsConfigured = true
             Log.i(TAG, "Controladores libXray registrados; DNS del proceso configurado.")
 
-            val connectivityManager = getSystemService(ConnectivityManager::class.java)
-            val activeNetwork = connectivityManager.activeNetwork
-                ?: throw IllegalStateException("Android no detectó una red física activa.")
-            val linkProperties = connectivityManager.getLinkProperties(activeNetwork)
-                ?: throw IllegalStateException("No se pudieron leer las propiedades de la red física.")
-            val outboundInterface = linkProperties.interfaceName
-                ?.takeIf { it.isNotBlank() && it != "tun0" }
-                ?: throw IllegalStateException("No se pudo identificar la interfaz física de salida.")
-
-            Log.i(TAG, "Interfaz física de salida detectada: $outboundInterface")
             val xrayConfig = buildXrayConfig(profile, tun.fd, outboundInterface)
             Log.i(TAG, "Configuración Xray preparada: tunFd=${tun.fd}, outboundInterface=$outboundInterface, network=${profile.network}, tls=${profile.tls}, destino=${profile.address}:${profile.port}")
 
