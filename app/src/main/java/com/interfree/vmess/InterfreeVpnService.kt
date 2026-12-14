@@ -270,8 +270,12 @@ class InterfreeVpnService : VpnService() {
             if (headers.length() > 0) wsSettings.put("headers", headers)
             streamSettings.put("wsSettings", wsSettings)
         }
+        val tunSettings = JSONObject()
+            .put("name", "tun0")
+            .put("mtu", 1500)
+            .put("autoOutboundsInterface", outboundInterface)
         val inbound = JSONObject().put("tag", "tun-in").put("port", 0).put("protocol", "tun")
-            .put("settings", JSONObject().put("name", "tun0").put("mtu", 1500))
+            .put("settings", tunSettings)
         val outboundProxy = JSONObject().put("tag", "proxy").put("protocol", "vmess")
             .put("settings", vmessSettings).put("streamSettings", streamSettings)
         val outboundDirect = JSONObject().put("tag", "direct").put("protocol", "freedom")
@@ -281,7 +285,6 @@ class InterfreeVpnService : VpnService() {
         val dns = JSONObject().put("servers", JSONArray().put("1.1.1.1").put("8.8.8.8")).put("queryStrategy", "UseIP")
         val env = JSONObject().put("xray.tun.fd", tunFd.toString())
         return JSONObject().put("env", env).put("log", JSONObject().put("loglevel", "info"))
-            .put("autoOutboundsInterface", outboundInterface)
             .put("dns", dns).put("inbounds", JSONArray().put(inbound))
             .put("outbounds", JSONArray().put(outboundProxy).put(outboundDirect)).put("routing", routing)
     }
